@@ -6,19 +6,20 @@ using Microsoft.EntityFrameworkCore;
 using ProjetoBibliotecMVC.Data;
 using ProjetoBibliotecMVC.Models;
 using ProjetoBibliotecMVC.ViewModels;
+
 namespace ProjetoBibliotecMVC.Controllers;
 
-[Authorize(Roles = "admnistrador")]
-    public class UsuarioController : Controller
-    {
-        private readonly AppDbContext _context;
+[Authorize(Roles = "Administrador")]
+public class UsuarioController : Controller
+{
+    private readonly AppDbContext _context;
 
-        //Permite acessar as informações do ambiente da aplicação, como o caminho da pasta wwwroot
-        private readonly IWebHostEnvironment _environment;
-        private readonly IPasswordHasher<Usuario> _passwordHasher;
+    // Permite acessar as informações do ambiente da aplicação, como o caminho da pasta wwwroot
+    private readonly IWebHostEnvironment _environment;
+    private readonly IPasswordHasher<Usuario> _passwordHasher;
 
-        public UsuarioController(
-        AppDbContext  context,
+    public UsuarioController(
+        AppDbContext context,
         IWebHostEnvironment environment,
         IPasswordHasher<Usuario> passwordHasher)
     {
@@ -28,44 +29,48 @@ namespace ProjetoBibliotecMVC.Controllers;
     }
 
     // carrega os cursos cadastrados no banco de dados
-    //ViewBag -> utiliza tipagem dinãmica, permitindo criar e acessar as propiedades sem precisar realizar uma conversão de dados
+    // ViewBag -> utiliza tipagem dinâmica, permitindo criar e acessar as propriedades sem precisar realizar uma conversão explícita de tipo.
     private async Task CarregarCursos()
     {
         ViewBag.Cursos = await _context.Curso
             .OrderBy(c => c.Nome)
             .ToListAsync();
     }
-    
+
     [HttpGet]
     public async Task<IActionResult> Cadastrar()
     {
-        //carrega os cursos cadastrados
+        // carrega os cursos cadastrados
         await CarregarCursos();
 
-        //retorna a view com uma viewmodel vazia
+        // retorna a view com uma viewmodel vazia
+        // por boas práticas, é legal retornar a view model para garantir que o model seja inicializado
+        // instanciando o objeto CadastrarUsuarioViewModel
         return View(new CadastrarUsuarioViewModel());
     }
 
     [HttpPost]
     public async Task<IActionResult> Cadastrar(CadastrarUsuarioViewModel model)
     {
-        if(model.TipoUsuario != "Aluno" && model.TipoUsuario != "Administrador")
+        if (model.TipoUsuario != "Aluno" && model.TipoUsuario != "Administrador")
         {
-            ModelState.AddModelError("TipoUsuario", "Tipo de Usuario Inválido.");
+            ModelState.AddModelError("TipoUsuario", "Tipo de usuário inválido.");
         }
 
         bool emailExiste = await _context.Usuario.AnyAsync(u => u.Email == model.Email);
 
         if (emailExiste)
         {
-            ModelState.AddModelError("Email", "Este email já está cadastrado.");
+            ModelState.AddModelError("Email", "Este e-mail já está cadastrado.");
         }
 
+        // valida campos específicos de aluno
         if (model.TipoUsuario == "Aluno")
         {
-            if(string.IsNullOrWhiteSpace(model.Matricula))
+            // valida se o campo está vazio ou se possui espaços em branco
+            if (string.IsNullOrWhiteSpace(model.Matricula))
             {
-                ModelState.AddModelError("Matricula", "Informe a matricula.");
+                ModelState.AddModelError("Matricula", "Informe a matrícula.");
             }
             else
             {
@@ -73,27 +78,223 @@ namespace ProjetoBibliotecMVC.Controllers;
 
                 if (matriculaExiste)
                 {
-                    ModelState.AddModelError("Matricula", "Esta matricula já está cadastrada");
+                    ModelState.AddModelError("Matricula", "Esta matrícula já está cadastrada.");
+                }
+            }
+
+            if (!model.DataNascimento.HasValue)
+            {
+                ModelState.AddModelError("DataNascimento", "Informe a data de nascimento.");
+            }
+            else if (model.DataNascimento.Value >= DateOnly.FromDateTime(DateTime.Today))
+            {
+                ModelState.AddModelError("DataNascimento", "Data de nascimento inválida.");
+            }
+
+            bool cursoExiste = await _context.Curso.AnyAsync(c => c.IdCurso == model.IdCurso);
+
+            if (!cursoExiste)
+            {
+                ModelState.AddModelError("IdCurso", "Selecione um curso válido.");
+            }
+        }
+
+        // Valida os campos específicos do administrador
+        if (model.TipoUsuario == "administrador")
+        {
+            if (string.IsNullOrWhiteSpace(model.NIF))
+            {
+                ModelState.AddModelError("NIF", "Informe o NIF");
+            }
+            else
+            {
+                bool nifExiste = await _context.Administrador.AnyAsync(a => a.NIF == model.NIF);
+
+                if (nifExiste)
+                {
+                    ModelState.AddModelError("NIF", "Este NIF já está cadastrado.");
                 }
             }
         }
 
-        if (!model.DataNascimento.HasValue)
+        // verifica a extensão da imagem
+        if (model.Foto != null)
         {
-            ModelState.AddModelError("DataNascimento", "Informe a data de nascimento.");
+            // obtém a extensão do arquivo e converte para letras minúsculas
+            var extensao = Path.GetExtension(model.Foto.FileName).ToLower();
+
+            string[] extensoesPermitidas = { ".jpg", ".jpeg", ".png", ".webp" };
+
+            // Verifica se a extensão do arquivo está entre as permitidas
+            // Contains(extensao) -> verifica se determinado valor está dentro do array e retorna true ou false
+            if (!extensoesPermitidas.Contains(extensao))
+            {
+                ModelState.AddModelError("Foto", "Formato de imagem inválido.");
+            }
         }
 
-        else if (model.DataNascimento.Value >= DateOnly.FromDateTime(DateTime.Today))
+        // Verifica se existem erros de validação
+        if (!ModelState.IsValid)
         {
-            ModelState.AddModelError("DataNascimento", "Data de nascimento inválida");
+            // temos que carregar os cursos novamente, pois o viewbag não mantém os dados entre as requisições
+            // para preencher o select novamente, precisamos chamar CarregarCursos()
+            await CarregarCursos();
+            return View(model);
         }
 
-        bool cursoExiste = await _context.Curso.AnyAsync(c => c.IdCurso == model.IdCurso);
-
-        if (!cursoExiste)
+        Usuario usuario = new Usuario
         {
-            ModelState.AddModelError("IdCurso", "Selecione um curso Válido.");  
+            Nome = model.Nome,
+            Email = model.Email,
+            DataCadastro = DateTime.Now,
+            Excluido = false
+        };
+
+        // gera o hash da senha
+        usuario.Senha = _passwordHasher.HashPassword(usuario, model.Senha);
+
+        if (model.Foto != null)
+        {
+            // Define a pasta onde as fotos serão armazenadas
+            // _environment.WebRootPath: retorna o caminho físico da pasta wwwroot
+            // Path.Combine(): combina as partes do caminho, utilizando separadores do sistema operacional
+            // "imgs", "usuarios": são as subpastas onde as imagens serão armazenadas.
+            // wwwroot/imgs/usuarios
+            var pasta = Path.Combine(_environment.WebRootPath, "imgs", "usuarios");
+
+            // Cria a pasta caso ela não exista
+            Directory.CreateDirectory(pasta);
+
+            // Obtém a extensão da imagem (que já validamos antes)
+            var extensao = Path.GetExtension(model.Foto.FileName).ToLower();
+
+            // "ex: 123456.png"
+            var nomeArquivo = Guid.NewGuid().ToString() + extensao;
+
+            // Monta o caminho completo do arquivo
+            var caminho = Path.Combine(pasta, nomeArquivo);
+
+            // Salva a imagem
+            // FileStream(): classe utilizada para realizar operações de leitura e escrita em arquivos
+            // FileMode.Create: cria um novo arquivo ou sobrescreve um arquivo existente
+            using (var stream = new FileStream(caminho, FileMode.Create))
+            {
+                // CopyToAsync(stream): copia o conteúdo da foto que o usuário enviou (model.Foto) enviando para o arquivo.
+                await model.Foto.CopyToAsync(stream);
+            }
+
+            // Define o caminho da foto no banco de dados
+            usuario.CaminhoFoto = "/imgs/usuarios/" + nomeArquivo;
+
         }
+
+        // adiciona o usuário ao contexto
+        _context.Usuario.Add(usuario);
+
+        // Cria o registro específico do aluno
+        if (model.TipoUsuario == "Aluno")
+        {
+            Aluno aluno = new Aluno
+            {
+                IdAlunoNavigation = usuario,
+                Matricula = model.Matricula!,
+                Celular = model.Celular,
+                DataNascimento = model.DataNascimento!.Value,
+                IdCurso = model.IdCurso!.Value,
+                EmailVerificado = false
+            };
+
+            _context.Aluno.Add(aluno);
+        }
+
+        if (model.TipoUsuario == "Administrador")
+        {
+            Administrador administrador = new Administrador
+            {
+                IdAdministradorNavigation = usuario,
+                NIF = model.NIF!,
+                NivelAcesso = 1
+            };
+
+            _context.Administrador.Add(administrador);
+        }
+
+        // Salva o usuário e seu respectivo perfil (adm ou aluno)
+        await _context.SaveChangesAsync();
+
+        // armazena uma mensagem temporária de sucesso
+        // podemos estilizar depois
+        TempData["Sucesso"] = "Usuário cadastrado com sucesso";
+
+        return RedirectToAction("Index");
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Index(string? busca, int? idcurso, string? tipoUsuario, bool? excluido)
+    {
+        // Cria a consulta e seus relacionamentos (JOIN)
+        var consulta = _context.Usuario
+            // Carrega os dados do aluno e do curso associados a ele
+            .Include(u => u.Aluno)
+                //ThenInclude: carrega um relacionamento direto da entidade incluida anteriormente (aluno)
+                .ThenInclude(a => a!.IdCursoNavigation)
+            .Include(u => u.Administrador)
+            //AsQueryable(); permite construir a consuta antes de executa-la
+            .AsQueryable();
+
+        //se existir alguma coisa na busca, vai procurar por email, nome ou curso
+        if (!string.IsNullOrWhiteSpace(busca))
+        {
+            consulta = consulta.Where(u =>
+            u.Nome.Contains(busca) ||
+            u.Email.Contains(busca) ||
+            (u.Aluno != null &&
+            u.Aluno.IdCursoNavigation.Nome.Contains(busca))
+            );
+        }
+
+        //filtra por curso selecionado
+        if (idcurso.HasValue)
+        {
+            consulta = consulta.Where(u => 
+            u.Aluno != null &&
+            u.Aluno.IdCurso == idcurso.Value
+            );
+        }
+
+        //filtra pelo tipo de usuario
+        if(tipoUsuario =="Aluno")
+        {
+            consulta = consulta.Where(u => u.Aluno != null);
+        }
+        else if(tipoUsuario =="Administrador")
+        {
+            consulta = consulta.Where(u => u.Administrador != null);
+        }
+
+        //filtra pelo status do usuario
+        if(excluido.HasValue)
+        {
+            consulta = consulta.Where(u => u.Excluido == excluido.Value);
+        }
+
+        // carrega os cursos disponiveis para filtro
+        await CarregarCursos();
+
+        //manem os valores preechidos nos filtros
+        ViewBag.busca = busca;
+        ViewBag.idcurso = idcurso;
+        ViewBag.tipoUsuario = tipoUsuario;
+        ViewBag.excluido = excluido;
+
+        // executa a consulta e ordena pelo nome do usuário
+        var usuarios = await consulta
+            .OrderBy(U => U.Nome)
+            .ToListAsync();
+
+        // retorna a visualizacáo da lista de usuarioa
+        return View(usuarios);
+
 
     }
-    }
+}
